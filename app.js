@@ -318,6 +318,14 @@ function viewToday() {
   </section>
 
   <section class="card">
+    <h2>Claudeと連携</h2>
+    <div class="btn-row">
+      <button class="btn primary" data-act="paste-import">📋 Claudeの記録を貼り付け</button>
+      <button class="btn" data-act="copy-claude">Claudeに送る</button>
+    </div>
+  </section>
+
+  <section class="card">
     <h2>メモ</h2>
     <textarea id="dayNote" rows="2" placeholder="体調・睡眠・テニスなど" style="width:100%;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;font-size:16px">${esc(d.note || '')}</textarea>
   </section>`;
@@ -646,6 +654,7 @@ function viewData() {
     <button class="btn primary block" data-act="backup-share">バックアップを保存（JSON）</button>
     <div class="btn-row" style="margin-top:8px">
       <button class="btn small" data-act="backup-import">ファイルを読み込む（追加・復元）</button>
+      <button class="btn small" data-act="paste-import">コードを貼り付け</button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" class="visually-hidden">
     <p class="slot-label">CSV書き出し（スプレッドシートで開ける）</p>
@@ -1015,6 +1024,8 @@ view.addEventListener('click', e => {
     }
     case 'backup-share': doBackup(); break;
     case 'backup-import': $('#importFile').click(); break;
+    case 'paste-import': pasteImport(); break;
+    case 'copy-claude': copyForClaude(); break;
     case 'csv': {
       const kind = el.dataset.kind;
       const names = { daily: '日別まとめ', meals: '食事明細', workouts: '筋トレ明細', body: '体重履歴' };
@@ -1044,24 +1055,96 @@ view.addEventListener('input', e => {
 view.addEventListener('change', e => {
   if (e.target.id !== 'importFile') return;
   const file = e.target.files[0]; if (!file) return;
-  file.text().then(txt => {
-    const obj = JSON.parse(txt);
-    if (!obj || !obj.days) throw new Error('記録ファイルではありません');
-    const n = Object.keys(obj.days).length;
-    openModal(`<h3>「${esc(file.name)}」を読み込む</h3>
-      <p class="small">${n}日分の記録が入っています。</p>
-      <p class="note"><b>追加</b>：今の記録は残したまま、ファイルの記録を足します（同じ記録は二重にならず、訂正版なら上書きされます）。<br><b>置き換え</b>：今の記録をすべてファイルの内容にします（機種変更時の復元用）。</p>
-      <div class="btn-row" style="margin-top:12px">
-        <button class="btn" value="cancel" formnovalidate>キャンセル</button>
-        ${obj.partial ? '' : '<button class="btn danger" value="replace">置き換え</button>'}
-        <button class="btn primary" value="merge">追加</button></div>`,
-    (fd, action) => {
-      if (action === 'replace') restoreFrom(obj);
-      else mergeFrom(obj);
-    });
-  }).catch(err => toast('読み込み失敗：' + err.message));
+  file.text().then(txt => showImportModal(parseImport(txt), `「${file.name}」`))
+    .catch(err => toast('読み込み失敗：' + err.message));
   e.target.value = '';
 });
+
+// ---------- Claude との受け渡し（コード／リンク） ----------
+// 形式: "FITLOG1:" + base64url(UTF-8 JSON)。URL の #import=… でも受け取れる（# 以降はサーバーに送られない）
+const CODE_PREFIX = 'FITLOG1:';
+function toB64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fromB64Url(b64) {
+  const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4));
+  return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+}
+function parseImport(text) {
+  let t = String(text || '').trim().replace(/^```\w*|```$/g, '').trim();
+  const i = t.indexOf(CODE_PREFIX);
+  if (i >= 0) t = fromB64Url(t.slice(i + CODE_PREFIX.length).replace(/\s+/g, ''));
+  const obj = JSON.parse(t);
+  if (!obj || typeof obj !== 'object' || !obj.days) throw new Error('記録データではありません');
+  return obj;
+}
+function describeImport(obj) {
+  return Object.keys(obj.days).sort().map(k => {
+    const d = obj.days[k], dt = parseYmd(k), parts = [];
+    if (d.meals && d.meals.length) parts.push(`食事${d.meals.length}件（${fmt(d.meals.reduce((a, m) => a + num(m.kcal), 0))}kcal）`);
+    if (d.workouts && d.workouts.length) parts.push(`運動${d.workouts.length}件`);
+    if (d.body) parts.push('体重');
+    if (d.note) parts.push('メモ');
+    return `<li><b>${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）</b> ${parts.join('・') || '—'}</li>`;
+  }).join('');
+}
+function showImportModal(obj, label) {
+  openModal(`<h3>${esc(label)}を読み込む</h3>
+    <ul class="small" style="padding-left:18px;margin:0 0 10px">${describeImport(obj)}</ul>
+    <p class="note"><b>追加</b>：今の記録は残したまま足します（同じ記録は二重にならず、訂正版なら上書き）。${obj.partial ? '' : '<br><b>置き換え</b>：今の記録をすべてこの内容にします（機種変更時の復元用）。'}</p>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn" value="cancel" formnovalidate>キャンセル</button>
+      ${obj.partial ? '' : '<button class="btn danger" value="replace">置き換え</button>'}
+      <button class="btn primary" value="merge">追加</button></div>`,
+  (fd, action) => {
+    if (action === 'replace') restoreFrom(obj);
+    else mergeFrom(obj);
+    const first = Object.keys(obj.days).sort().pop();
+    if (first) { ui.date = first; ui.tab = 'today'; render(); }
+  });
+}
+function manualPasteModal() {
+  openModal(`<h3>Claudeからの記録を貼り付け</h3>
+    <label class="field">Claudeが送った「FITLOG1:…」のコードを貼り付けてください<textarea name="code" rows="5" required></textarea></label>
+    <div class="btn-row"><button class="btn" value="cancel" formnovalidate>キャンセル</button><button class="btn primary" value="ok">次へ</button></div>`,
+  fd => {
+    let obj;
+    try { obj = parseImport(fd.get('code')); } catch (e) { toast('読み取れませんでした：' + e.message); return false; }
+    setTimeout(() => showImportModal(obj, 'Claudeからの記録'), 0);
+  });
+}
+async function pasteImport() {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (txt && txt.includes(CODE_PREFIX)) return showImportModal(parseImport(txt), 'Claudeからの記録');
+  } catch (_) { /* 許可されない端末では手動貼り付け */ }
+  manualPasteModal();
+}
+async function copyForClaude() {
+  const days = {};
+  for (let i = 0; i < 7; i++) { const k = addDays(ui.date, -i); if (state.days[k]) days[k] = state.days[k]; }
+  if (!Object.keys(days).length) { toast('この1週間の記録がありません'); return; }
+  const code = CODE_PREFIX + toB64Url(JSON.stringify({ app: 'fitlog', partial: true, goals: state.goals, days }));
+  try {
+    await navigator.clipboard.writeText(code);
+    toast('コピーしました。Claudeのチャットに貼り付けてください');
+  } catch (_) {
+    openModal(`<h3>Claudeに送る記録</h3><p class="small muted">下の文字を全部選択してコピーし、Claudeに貼り付けてください。</p>
+      <textarea rows="6" readonly style="width:100%;font-size:12px" onclick="this.select()">${esc(code)}</textarea>
+      <div class="btn-row" style="margin-top:8px"><button class="btn primary" value="cancel">閉じる</button></div>`, () => {});
+  }
+}
+function importFromHash() {
+  const m = location.hash.match(/^#import=(.+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try { showImportModal(parseImport(CODE_PREFIX + m[1]), 'Claudeからの記録'); }
+  catch (e) { toast('リンクの記録を読み取れませんでした'); }
+}
+window.addEventListener('hashchange', importFromHash);
 
 // ---------- Service Worker（オフライン対応） ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1071,3 +1154,4 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 render();
 reconcileStorage();
 requestPersist();
+importFromHash();

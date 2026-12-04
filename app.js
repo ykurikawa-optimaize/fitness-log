@@ -780,17 +780,24 @@ function mergeFrom(obj) {
   let added = 0;
   for (const [date, src] of Object.entries(obj.days || {})) {
     const d = day(date, true);
-    const mealIds = new Set(d.meals.map(m => m.id));
-    for (const m of src.meals || []) if (!mealIds.has(m.id)) { d.meals.push({ ...m, id: m.id || uid() }); added++; }
-    const wIds = new Set(d.workouts.map(w => w.id));
-    for (const w of src.workouts || []) if (!wIds.has(w.id)) { d.workouts.push({ ...w, id: w.id || uid() }); added++; }
-    if (src.body && !d.body) { d.body = src.body; added++; }
+    // 同じidの記録はファイルの内容で上書き（訂正版を読み込めるように）
+    for (const m of src.meals || []) {
+      const i = m.id ? d.meals.findIndex(x => x.id === m.id) : -1;
+      if (i >= 0) d.meals[i] = { ...m }; else d.meals.push({ ...m, id: m.id || uid() });
+      added++;
+    }
+    for (const w of src.workouts || []) {
+      const i = w.id ? d.workouts.findIndex(x => x.id === w.id) : -1;
+      if (i >= 0) d.workouts[i] = { ...w }; else d.workouts.push({ ...w, id: w.id || uid() });
+      added++;
+    }
+    if (src.body && (!d.body || obj.partial)) { d.body = src.body; added++; }
     if (src.note && !(d.note || '').includes(src.note)) { d.note = d.note ? `${d.note}\n${src.note}` : src.note; added++; }
     cleanupDay(date);
   }
   save();
   render();
-  toast(`${added}件の記録を追加しました`, () => { state = normalize(JSON.parse(prev)); save(); render(); });
+  toast(`${added}件の記録を反映しました`, () => { state = normalize(JSON.parse(prev)); save(); render(); });
 }
 
 function restoreFrom(obj) {
@@ -1043,7 +1050,7 @@ view.addEventListener('change', e => {
     const n = Object.keys(obj.days).length;
     openModal(`<h3>「${esc(file.name)}」を読み込む</h3>
       <p class="small">${n}日分の記録が入っています。</p>
-      <p class="note"><b>追加</b>：今の記録は残したまま、ファイルの記録を足します（同じ記録は二重になりません）。<br><b>置き換え</b>：今の記録をすべてファイルの内容にします（機種変更時の復元用）。</p>
+      <p class="note"><b>追加</b>：今の記録は残したまま、ファイルの記録を足します（同じ記録は二重にならず、訂正版なら上書きされます）。<br><b>置き換え</b>：今の記録をすべてファイルの内容にします（機種変更時の復元用）。</p>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn" value="cancel" formnovalidate>キャンセル</button>
         ${obj.partial ? '' : '<button class="btn danger" value="replace">置き換え</button>'}

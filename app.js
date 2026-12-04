@@ -645,7 +645,7 @@ function viewData() {
     <p class="small muted" style="margin-top:0">機種変更・誤削除に備えて、週1回くらいファイルに保存しておくと安心です。共有メニューから「ファイルに保存」や Google ドライブ / iCloud Drive を選べます。</p>
     <button class="btn primary block" data-act="backup-share">バックアップを保存（JSON）</button>
     <div class="btn-row" style="margin-top:8px">
-      <button class="btn small" data-act="backup-import">ファイルから復元</button>
+      <button class="btn small" data-act="backup-import">ファイルを読み込む（追加・復元）</button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" class="visually-hidden">
     <p class="slot-label">CSV書き出し（スプレッドシートで開ける）</p>
@@ -772,6 +772,25 @@ function backupJson() {
 async function doBackup() {
   const done = await shareOrDownload(`fitlog-backup-${todayStr()}.json`, backupJson(), 'application/json');
   if (done) { state.lastBackupAt = Date.now(); save(); render(); toast('バックアップしました'); }
+}
+
+// 今の記録を残したまま、ファイルの記録を足す（idが同じものは追加しない）
+function mergeFrom(obj) {
+  const prev = JSON.stringify(state);
+  let added = 0;
+  for (const [date, src] of Object.entries(obj.days || {})) {
+    const d = day(date, true);
+    const mealIds = new Set(d.meals.map(m => m.id));
+    for (const m of src.meals || []) if (!mealIds.has(m.id)) { d.meals.push({ ...m, id: m.id || uid() }); added++; }
+    const wIds = new Set(d.workouts.map(w => w.id));
+    for (const w of src.workouts || []) if (!wIds.has(w.id)) { d.workouts.push({ ...w, id: w.id || uid() }); added++; }
+    if (src.body && !d.body) { d.body = src.body; added++; }
+    if (src.note && !(d.note || '').includes(src.note)) { d.note = d.note ? `${d.note}\n${src.note}` : src.note; added++; }
+    cleanupDay(date);
+  }
+  save();
+  render();
+  toast(`${added}件の記録を追加しました`, () => { state = normalize(JSON.parse(prev)); save(); render(); });
 }
 
 function restoreFrom(obj) {
@@ -1020,8 +1039,19 @@ view.addEventListener('change', e => {
   const file = e.target.files[0]; if (!file) return;
   file.text().then(txt => {
     const obj = JSON.parse(txt);
-    if (!confirm(`「${file.name}」（${Object.keys(obj.days || {}).length}日分）で、この端末のデータを置き換えます。よろしいですか？`)) return;
-    restoreFrom(obj);
+    if (!obj || !obj.days) throw new Error('記録ファイルではありません');
+    const n = Object.keys(obj.days).length;
+    openModal(`<h3>「${esc(file.name)}」を読み込む</h3>
+      <p class="small">${n}日分の記録が入っています。</p>
+      <p class="note"><b>追加</b>：今の記録は残したまま、ファイルの記録を足します（同じ記録は二重になりません）。<br><b>置き換え</b>：今の記録をすべてファイルの内容にします（機種変更時の復元用）。</p>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn" value="cancel" formnovalidate>キャンセル</button>
+        ${obj.partial ? '' : '<button class="btn danger" value="replace">置き換え</button>'}
+        <button class="btn primary" value="merge">追加</button></div>`,
+    (fd, action) => {
+      if (action === 'replace') restoreFrom(obj);
+      else mergeFrom(obj);
+    });
   }).catch(err => toast('読み込み失敗：' + err.message));
   e.target.value = '';
 });

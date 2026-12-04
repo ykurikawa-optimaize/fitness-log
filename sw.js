@@ -1,5 +1,5 @@
 // オフライン対応: アプリ本体をキャッシュ（ネットワーク優先、失敗時キャッシュ）
-const CACHE = 'fitlog-v5';
+const CACHE = 'fitlog-v6';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

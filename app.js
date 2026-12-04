@@ -1108,7 +1108,7 @@ function showImportModal(obj, label) {
 }
 function manualPasteModal() {
   openModal(`<h3>Claudeからの記録を貼り付け</h3>
-    <label class="field">Claudeが送った「FITLOG1:…」のコードを貼り付けてください<textarea name="code" rows="5" required></textarea></label>
+    <label class="field">Claudeが送った「FITLOG1:…」のコード、または記録ファイルの中身を貼り付けてください<textarea name="code" rows="5" required></textarea></label>
     <div class="btn-row"><button class="btn" value="cancel" formnovalidate>キャンセル</button><button class="btn primary" value="ok">次へ</button></div>`,
   fd => {
     let obj;
@@ -1119,7 +1119,8 @@ function manualPasteModal() {
 async function pasteImport() {
   try {
     const txt = await navigator.clipboard.readText();
-    if (txt && txt.includes(CODE_PREFIX)) return showImportModal(parseImport(txt), 'Claudeからの記録');
+    // コード（FITLOG1:…）でも、記録ファイルの中身（JSON）をそのままコピーしたものでもOK
+    if (txt && (txt.includes(CODE_PREFIX) || txt.includes('"days"'))) return showImportModal(parseImport(txt), 'Claudeからの記録');
   } catch (_) { /* 許可されない端末では手動貼り付け */ }
   manualPasteModal();
 }

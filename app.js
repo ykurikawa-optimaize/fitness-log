@@ -838,6 +838,14 @@ function mergeFrom(obj) {
     if (src.note && !(d.note || '').includes(src.note)) { d.note = d.note ? `${d.note}\n${src.note}` : src.note; added++; }
     cleanupDay(date);
   }
+  // よく食べるメニュー：同じ名前なら栄養値を更新、なければ追加
+  for (const pr of obj.presets || []) {
+    if (!pr || !pr.name) continue;
+    const vals = { name: pr.name, kcal: num(pr.kcal), p: num(pr.p), f: num(pr.f), c: num(pr.c) };
+    const ex = state.presets.find(x => x.name === pr.name);
+    if (ex) Object.assign(ex, vals); else state.presets.push({ id: uid(), ...vals });
+    added++;
+  }
   save();
   render();
   toast(`${added}件の記録を反映しました`, () => { state = normalize(JSON.parse(prev)); save(); render(); });
@@ -1126,7 +1134,7 @@ function describeImport(obj) {
     if (d.body) parts.push('体重');
     if (d.note) parts.push('メモ');
     return `<li><b>${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）</b> ${parts.join('・') || '—'}</li>`;
-  }).join('');
+  }).join('') + ((obj.presets || []).length ? `<li><b>よく食べるメニュー ${obj.presets.length}件</b>：${obj.presets.map(p => esc(p.name)).join('、')}</li>` : '');
 }
 function showImportModal(obj, label) {
   openModal(`<h3>${esc(label)}を読み込む</h3>
@@ -1141,6 +1149,7 @@ function showImportModal(obj, label) {
     else mergeFrom(obj);
     const first = Object.keys(obj.days).sort().pop();
     if (first) { ui.date = first; ui.tab = 'today'; render(); }
+    else if ((obj.presets || []).length) { ui.tab = 'meals'; render(); }
   });
 }
 function manualPasteModal() {

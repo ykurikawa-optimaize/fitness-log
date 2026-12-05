@@ -5,7 +5,7 @@
 const STORAGE_KEY = 'fitlog.v1';
 const SCHEMA_VERSION = 1;
 
-const DEFAULT_GOALS = { kcal: 2000, p: 125, f: 50, c: 265, bodyFat: 13.5, weight: null };
+const DEFAULT_GOALS = { kcal: 2000, p: 125, f: 50, c: 265, bodyFat: 13.5, weight: null, exerciseAdd: 0.5 };
 
 // 栄養値は目安（日本食品標準成分表・メーカー公表値ベースの概算）。設定タブから編集可能。
 const DEFAULT_PRESETS = [
@@ -255,7 +255,10 @@ function viewToday() {
   const t = totals();
   const g = state.goals;
   const d = day();
-  const remain = g.kcal - t.kcal;
+  const burn = dayBurn();
+  const goalK = kcalGoal();
+  const addK = goalK - g.kcal;
+  const remain = goalK - t.kcal;
   const bar = (label, v, goal, color, unit) => {
     const pct = goal ? Math.min(100, (v / goal) * 100) : 0;
     const over = goal && v > goal;
@@ -275,10 +278,10 @@ function viewToday() {
 
   return `
   <section class="card">
-    <h2>摂取カロリー <span class="sub">目標 ${fmt(g.kcal)} kcal</span></h2>
+    <h2>摂取カロリー <span class="sub">目標 ${addK ? `${fmt(g.kcal)} + 運動 ${fmt(addK)} = ${fmt(goalK)}` : fmt(goalK)} kcal</span></h2>
     <div class="hero"><span class="big">${fmt(t.kcal)}</span><span class="unit">kcal</span>
       <span class="muted small">${remain >= 0 ? `あと ${fmt(remain)} kcal` : `${fmt(-remain)} kcal オーバー`}</span></div>
-    ${bar('カロリー', t.kcal, g.kcal, 'var(--kcal)', 'kcal')}
+    ${bar('カロリー', t.kcal, goalK, 'var(--kcal)', 'kcal')}
     ${bar('タンパク質 P', t.p, g.p, 'var(--p)', 'g')}
     ${bar('脂質 F', t.f, g.f, 'var(--f)', 'g')}
     ${bar('炭水化物 C', t.c, g.c, 'var(--c)', 'g')}
@@ -288,16 +291,17 @@ function viewToday() {
   </section>
 
   <section class="card">
-    <h2>トレーニング <span class="sub">${d.workouts.length ? `${doneSets}/${totalSets} 完了` : ''}</span></h2>
+    <h2>運動 <span class="sub">${d.workouts.length ? `${doneSets}/${totalSets} 完了・消費 約${fmt(burn)} kcal` : ''}</span></h2>
     ${d.workouts.length ? `
       <ul class="list">${d.workouts.map(w => `
         <li><div class="grow"><div class="name">${esc(w.name)}</div>
           <div class="meta">${w.kind === 'cardio'
             ? `${w.minutes ? w.minutes + '分' : ''}${w.distance ? ' / ' + w.distance + 'km' : ''}`
-            : w.sets.filter(s => s.done).map(s => `${fmt(num(s.w))}kg×${s.r || 0}`).join('・') || '未完了'}</div></div>
+            : w.sets.filter(s => s.done).map(s => `${fmt(num(s.w))}kg×${s.r || 0}`).join('・') || '未完了'}${burnOf(w) ? `・約${fmt(burnOf(w))}kcal` : ''}</div></div>
           ${(w.kind === 'cardio' ? w.done : w.sets.length && w.sets.every(s => s.done)) ? '<span class="pill done">✓</span>' : ''}
         </li>`).join('')}</ul>
-      ${volume ? `<p class="muted small" style="margin:8px 0 0">総挙上量 ${fmt(volume)} kg</p>` : ''}`
+      ${volume ? `<p class="muted small" style="margin:8px 0 0">総挙上量 ${fmt(volume)} kg</p>` : ''}
+      ${burn ? `<p class="muted small" style="margin:4px 0 0">消費は安静時を除いた運動分の推定です。目標カロリーに${{0: '加えない設定', 0.5: '半分を加算', 1: '全量を加算'}[g.exerciseAdd ?? 0.5] || '加算'}しています。</p>` : ''}`
       : '<p class="empty">まだ記録がありません</p>'}
     <div class="btn-row" style="margin-top:8px">
       <button class="btn" data-act="goto" data-tab="workout">筋トレを記録</button>
@@ -340,6 +344,33 @@ function weightAvg(date, n) {
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
 }
 
+// ---------- 消費カロリー（推定） ----------
+// 安静時の分を除いた「運動で増えた分」= (METs − 1) × 体重kg × 時間h。METs は国立健康・栄養研究所「身体活動のメッツ表」等の目安値
+const MET_TABLE = [
+  [/シングルス/, 8], [/ダブルス/, 6], [/テニス/, 7.3],
+  [/ランニング|ジョギング|ジョグ|マラソン/, 8], [/ウォーキング|散歩|散策|歩/, 3.5],
+  [/自転車|サイクリング|ペアペア|バイク/, 4], [/水泳|スイム|プール/, 6],
+  [/縄跳び|なわとび/, 10], [/HIIT|サーキット/, 8], [/ストレッチ|ヨガ|ピラティス/, 2.5],
+  [/サッカー|フットサル|バスケ/, 7], [/バドミントン|卓球/, 5], [/ゴルフ/, 4.3], [/登山|ハイキング/, 6],
+];
+const STRENGTH_METS = 5;          // 筋トレ（中強度）
+const MIN_PER_SET = 3;            // 1セット＝休憩込み約3分
+function metsFor(name) { for (const [re, m] of MET_TABLE) if (re.test(name)) return m; return 4; }
+function bodyWeightAt(date) {
+  for (let i = 0; i < 120; i++) { const b = state.days[addDays(date, -i)]?.body; if (b && b.weight) return b.weight; }
+  const any = Object.keys(state.days).sort().reverse().map(k => state.days[k].body).find(b => b && b.weight);
+  return any ? any.weight : (state.goals.weight || 65);
+}
+function estimateBurn(w, date) {
+  const kg = bodyWeightAt(date);
+  if (w.kind === 'cardio') return Math.round((metsFor(w.name) - 1) * kg * num(w.minutes) / 60);
+  const sets = (w.sets || []).filter(s => s.done).length;
+  return Math.round((STRENGTH_METS - 1) * kg * sets * MIN_PER_SET / 60);
+}
+function burnOf(w, date = ui.date) { return w.kcal != null && w.kcal !== '' ? num(w.kcal) : estimateBurn(w, date); }
+function dayBurn(date = ui.date) { return day(date).workouts.reduce((a, w) => a + burnOf(w, date), 0); }
+function kcalGoal(date = ui.date) { return state.goals.kcal + Math.round(dayBurn(date) * (state.goals.exerciseAdd ?? 0.5)); }
+
 // ---------- 食事タブ ----------
 function viewMeals() {
   const d = day();
@@ -348,7 +379,7 @@ function viewMeals() {
   const bySlot = SLOTS.map(s => ({ slot: s, items: d.meals.filter(m => m.slot === s) }));
   return `
   <section class="card">
-    <h2>今日の合計 <span class="sub">${fmt(t.kcal)} / ${fmt(g.kcal)} kcal</span></h2>
+    <h2>今日の合計 <span class="sub">${fmt(t.kcal)} / ${fmt(kcalGoal())} kcal</span></h2>
     <div class="stats">
       <div class="stat"><div class="v" style="color:var(--p)">${fmt(t.p)}</div><div class="l">P / ${fmt(g.p)}g</div></div>
       <div class="stat"><div class="v" style="color:var(--f)">${fmt(t.f)}</div><div class="l">F / ${fmt(g.f)}g</div></div>
@@ -457,6 +488,7 @@ function exerciseBlock(w) {
         <label class="field">時間（分）<input inputmode="numeric" data-f="minutes" data-wid="${w.id}" value="${w.minutes ?? ''}"></label>
         <label class="field">距離（km・任意）<input inputmode="decimal" data-f="distance" data-wid="${w.id}" value="${w.distance ?? ''}"></label>
       </div>
+      <label class="field">消費 kcal（空欄なら自動で推定）<input inputmode="numeric" data-f="kcal" data-wid="${w.id}" value="${w.kcal ?? ''}" placeholder="自動：約${estimateBurn(w, ui.date)} kcal"></label>
       <label class="field">メモ<input data-f="note" data-wid="${w.id}" value="${esc(w.note || '')}" placeholder="例：ダブルス2セット"></label>
     </div>`;
   }
@@ -475,6 +507,7 @@ function exerciseBlock(w) {
     <div class="btn-row">
       <button class="btn small" data-act="set-add" data-wid="${w.id}">＋ セット</button>
     </div>
+    <div class="ex-prev" style="margin-top:6px" data-burn="${w.id}">消費の目安 約${burnOf(w)} kcal（完了セット×${MIN_PER_SET}分で推定）</div>
     <label class="field" style="margin-top:8px">メモ<input data-f="note" data-wid="${w.id}" value="${esc(w.note || '')}" placeholder="フォーム・感触など"></label>
   </div>`;
 }
@@ -675,6 +708,7 @@ function viewData() {
       <label class="field">F 脂質 g<input id="g_f" inputmode="numeric" value="${g.f}"></label>
       <label class="field">C 炭水化物 g<input id="g_c" inputmode="numeric" value="${g.c}"></label>
       <label class="field">目標体重 kg（任意）<input id="g_weight" inputmode="decimal" value="${g.weight ?? ''}"></label>
+      <label class="field" style="grid-column:1/-1">運動の消費カロリーを目標に加える<select id="g_exAdd">${[[0, '加えない'], [0.5, '半分を加える（おすすめ）'], [1, '全部加える']].map(([v, l]) => `<option value="${v}" ${(g.exerciseAdd ?? 0.5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
     <p class="muted small" id="pfcCheck"></p>
     <button class="btn primary block" data-act="goals-save">目標を保存</button>
@@ -722,7 +756,7 @@ function tplModal(t) {
 function csvRows(kind) {
   const dates = Object.keys(state.days).sort();
   if (kind === 'daily') {
-    const rows = [['日付', '曜日', '摂取kcal', 'P(g)', 'F(g)', 'C(g)', '体重(kg)', '体脂肪率(%)', '筋トレ種目数', '完了セット数', '総挙上量(kg)', '有酸素(分)', 'メモ']];
+    const rows = [['日付', '曜日', '摂取kcal', 'P(g)', 'F(g)', 'C(g)', '体重(kg)', '体脂肪率(%)', '筋トレ種目数', '完了セット数', '総挙上量(kg)', '有酸素(分)', '運動消費kcal(推定)', '目標kcal', 'メモ']];
     for (const k of dates) {
       const d = state.days[k], t = totals(k);
       const str = d.workouts.filter(w => w.kind !== 'cardio');
@@ -730,7 +764,7 @@ function csvRows(kind) {
       rows.push([k, WD[parseYmd(k).getDay()], r1(t.kcal), r1(t.p), r1(t.f), r1(t.c), d.body?.weight ?? '', d.body?.bodyFat ?? '',
         str.length, str.reduce((a, w) => a + w.sets.filter(s => s.done).length, 0),
         str.reduce((a, w) => a + w.sets.filter(s => s.done).reduce((x, s) => x + num(s.w) * num(s.r), 0), 0),
-        car.reduce((a, w) => a + num(w.minutes), 0), d.note || '']);
+        car.reduce((a, w) => a + num(w.minutes), 0), dayBurn(k), kcalGoal(k), d.note || '']);
     }
     return rows;
   }
@@ -740,10 +774,10 @@ function csvRows(kind) {
     return rows;
   }
   if (kind === 'workouts') {
-    const rows = [['日付', '種目', '種類', 'セット', '重量(kg)', '回数', '完了', '時間(分)', '距離(km)', 'メモ']];
+    const rows = [['日付', '種目', '種類', 'セット', '重量(kg)', '回数', '完了', '時間(分)', '距離(km)', '消費kcal(推定)', 'メモ']];
     for (const k of dates) for (const w of state.days[k].workouts) {
-      if (w.kind === 'cardio') rows.push([k, w.name, '有酸素', '', '', '', w.done ? '○' : '', w.minutes ?? '', w.distance ?? '', w.note || '']);
-      else w.sets.forEach((s, i) => rows.push([k, w.name, '筋トレ', i + 1, s.w ?? '', s.r ?? '', s.done ? '○' : '', '', '', i === 0 ? (w.note || '') : '']));
+      if (w.kind === 'cardio') rows.push([k, w.name, '有酸素', '', '', '', w.done ? '○' : '', w.minutes ?? '', w.distance ?? '', burnOf(w, k), w.note || '']);
+      else w.sets.forEach((s, i) => rows.push([k, w.name, '筋トレ', i + 1, s.w ?? '', s.r ?? '', s.done ? '○' : '', '', '', i === 0 ? burnOf(w, k) : '', i === 0 ? (w.note || '') : '']));
     }
     return rows;
   }
@@ -962,6 +996,7 @@ view.addEventListener('click', e => {
       const s = w.sets[i]; s.done = !s.done;
       el.classList.toggle('on', s.done);
       if (s.done && navigator.vibrate) navigator.vibrate(15);
+      const bl = view.querySelector(`[data-burn="${wid}"]`); if (bl) bl.textContent = `消費の目安 約${burnOf(w)} kcal（完了セット×${MIN_PER_SET}分で推定）`;
       save();
       break;
     }
@@ -979,6 +1014,7 @@ view.addEventListener('click', e => {
       state.goals = {
         kcal: num($('#g_kcal').value), p: num($('#g_p').value), f: num($('#g_f').value), c: num($('#g_c').value),
         bodyFat: numOrNull($('#g_bodyFat').value), weight: numOrNull($('#g_weight').value),
+        exerciseAdd: Number($('#g_exAdd').value),
       };
       save(); render(); toast('目標を保存しました');
       break;
@@ -1048,7 +1084,8 @@ view.addEventListener('input', e => {
   const w = findWorkout(wid); if (!w) return;
   if (f === 'note') w.note = t.value;
   else if (f === 'w' || f === 'r') w.sets[Number(t.dataset.i)][f] = numOrNull(t.value);
-  else if (f === 'minutes' || f === 'distance') w[f] = numOrNull(t.value);
+  else if (f === 'minutes' || f === 'distance' || f === 'kcal') w[f] = numOrNull(t.value);
+  if (f === 'minutes') { const k = view.querySelector(`input[data-f="kcal"][data-wid="${wid}"]`); if (k) k.placeholder = `自動：約${estimateBurn(w, ui.date)} kcal`; }
   save();
 });
 

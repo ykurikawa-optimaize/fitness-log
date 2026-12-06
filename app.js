@@ -290,6 +290,8 @@ function viewToday() {
     </div>
   </section>
 
+  ${weekCard()}
+
   <section class="card">
     <h2>運動 <span class="sub">${d.workouts.length ? `${doneSets}/${totalSets} 完了・消費 約${fmt(burn)} kcal` : ''}</span></h2>
     ${d.workouts.length ? `
@@ -370,6 +372,65 @@ function estimateBurn(w, date) {
 function burnOf(w, date = ui.date) { return w.kcal != null && w.kcal !== '' ? num(w.kcal) : estimateBurn(w, date); }
 function dayBurn(date = ui.date) { return day(date).workouts.reduce((a, w) => a + burnOf(w, date), 0); }
 function kcalGoal(date = ui.date) { return state.goals.kcal + Math.round(dayBurn(date) * (state.goals.exerciseAdd ?? 0.5)); }
+
+// ---------- 週の収支 ----------
+// 週は月曜はじまり。過去の日で食事の記録がない日は、目標・摂取の両方から除く（記録漏れで「貯金」に見えないように）
+function weekDates(date) {
+  const d = parseYmd(date);
+  const offset = (d.getDay() + 6) % 7; // 月=0
+  const mon = addDays(date, -offset);
+  return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+}
+function weekSummary(date = ui.date) {
+  const dates = weekDates(date);
+  const rows = dates.map(k => {
+    const has = (state.days[k]?.meals || []).length > 0;
+    return { date: k, has, goal: kcalGoal(k), intake: has ? totals(k).kcal : 0, p: has ? totals(k).p : 0, past: k < date, today: k === date };
+  });
+  const counted = rows.filter(r => r.past && r.has);
+  const ahead = rows.filter(r => !r.past);
+  const target = [...counted, ...ahead].reduce((a, r) => a + r.goal, 0);
+  const before = counted.reduce((a, r) => a + r.intake, 0);
+  const balance = counted.reduce((a, r) => a + (r.intake - r.goal), 0); // ＋は食べ過ぎ
+  const perDay = ahead.length ? (target - before) / ahead.length : 0;
+  const pDays = rows.filter(r => r.has && (r.past || r.today));
+  const pAvg = pDays.length ? pDays.reduce((a, r) => a + r.p, 0) / pDays.length : null;
+  const intakeAll = rows.filter(r => r.has && (r.past || r.today)).reduce((a, r) => a + r.intake, 0);
+  return { rows, target, before, balance, perDay, aheadDays: ahead.length, pAvg, intakeAll, missing: rows.filter(r => r.past && !r.has).length };
+}
+function weekCard() {
+  const w = weekSummary();
+  const r0 = parseYmd(w.rows[0].date), r6 = parseYmd(w.rows[6].date);
+  const max = Math.max(...w.rows.map(r => Math.max(r.goal, r.intake)), 1);
+  const W = 320, H = 110, B = 18, T = 14, gap = 8, bw = (W - gap * 6) / 7;
+  const y = v => T + (1 - v / max) * (H - T - B);
+  const bars = w.rows.map((r, i) => {
+    const x = i * (bw + gap);
+    const dd = parseYmd(r.date);
+    const lbl = `${WD[dd.getDay()]}`;
+    const h = r.has ? Math.max(2, (H - B) - y(r.intake)) : 0;
+    const over = r.has && r.intake > r.goal;
+    return `<g><title>${dd.getMonth() + 1}/${dd.getDate()} 摂取 ${fmt(r.intake)} / 目標 ${fmt(r.goal)} kcal</title>
+      ${r.has ? `<rect x="${x}" y="${y(r.intake)}" width="${bw}" height="${h}" rx="4" fill="var(--kcal)" opacity="${r.today ? 1 : 0.75}"/>` : ''}
+      ${over ? `<rect x="${x}" y="${y(r.intake)}" width="${bw}" height="${y(r.goal) - y(r.intake)}" rx="4" fill="url(#overHatch)"/>` : ''}
+      <line x1="${x - 1}" x2="${x + bw + 1}" y1="${y(r.goal)}" y2="${y(r.goal)}" stroke="var(--text)" stroke-width="1.5" stroke-dasharray="3 2" opacity=".55"/>
+      <text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="${r.today ? 'var(--text)' : 'var(--muted)'}" font-weight="${r.today ? 700 : 400}">${lbl}</text></g>`;
+  }).join('');
+  const bal = Math.round(w.balance);
+  return `<section class="card">
+    <h2>今週の収支 <span class="sub">${r0.getMonth() + 1}/${r0.getDate()}（月）〜${r6.getMonth() + 1}/${r6.getDate()}（日）</span></h2>
+    <div class="stats">
+      <div class="stat"><div class="v">${fmt(Math.round(w.perDay))}</div><div class="l">残り${w.aheadDays}日の<br>1日の目安 kcal</div></div>
+      <div class="stat"><div class="v" style="color:${bal > 0 ? 'var(--warn)' : 'var(--text)'}">${fmt(Math.abs(bal))}</div><div class="l">昨日までの<br>${bal > 0 ? '食べ過ぎ' : '貯金'} kcal</div></div>
+      <div class="stat"><div class="v">${w.pAvg != null ? fmt(Math.round(w.pAvg)) : '–'}</div><div class="l">P 1日平均 g<br>（目標 ${fmt(state.goals.p)}）</div></div>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:10px" role="img" aria-label="今週の日別摂取カロリー">
+      <defs><pattern id="overHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="var(--card)" opacity=".55"/></pattern></defs>
+      ${bars}
+    </svg>
+    <p class="muted small" style="margin:4px 0 0">棒＝摂取、点線＝その日の目標（運動分を含む）。週の目標 ${fmt(Math.round(w.target))} kcal に対して、今週ここまで ${fmt(Math.round(w.intakeAll))} kcal。${w.missing ? `記録のない日（${w.missing}日）は計算から除いています。` : ''}</p>
+  </section>`;
+}
 
 // ---------- 食事タブ ----------
 function viewMeals() {

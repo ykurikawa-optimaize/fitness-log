@@ -5,7 +5,7 @@
 const STORAGE_KEY = 'fitlog.v1';
 const SCHEMA_VERSION = 1;
 
-const DEFAULT_GOALS = { kcal: 2000, p: 125, f: 50, c: 265, bodyFat: 13.5, weight: null, exerciseAdd: 0.5 };
+const DEFAULT_GOALS = { kcal: 2000, p: 125, f: 50, c: 265, fMin: 40, cMin: 150, bodyFat: 13.5, weight: null, exerciseAdd: 0.5 };
 
 // 栄養値は目安（日本食品標準成分表・メーカー公表値ベースの概算）。設定タブから編集可能。
 const DEFAULT_PRESETS = [
@@ -259,12 +259,22 @@ function viewToday() {
   const goalK = kcalGoal();
   const addK = goalK - g.kcal;
   const remain = goalK - t.kcal;
-  const bar = (label, v, goal, color, unit) => {
+  const isPast = ui.date < todayStr();
+  const bar = (label, v, goal, color, unit, min) => {
     const pct = goal ? Math.min(100, (v / goal) * 100) : 0;
     const over = goal && v > goal;
+    const hasMin = min > 0 && goal > min;
+    let note = '';
+    if (hasMin) {
+      const short = Math.round(min - v);
+      note = short <= 0 ? `<div class="bar-note ok">✓ 最低ライン ${fmt(min)}${unit} クリア</div>`
+        : isPast && d.meals.length ? `<div class="bar-note warn">⚠ 最低ライン ${fmt(min)}${unit} に届かず（${fmt(short)}${unit} 不足）</div>`
+        : `<div class="bar-note">最低ライン ${fmt(min)}${unit} まであと ${fmt(short)}${unit}</div>`;
+    }
     return `<div class="bar-row">
       <div class="bar-head"><span>${label}</span><span><b>${fmt(v)}</b> / ${fmt(goal)}${unit}</span></div>
-      <div class="bar${over ? ' over' : ''}"><i style="width:${pct}%;background:${color}"></i></div>
+      <div class="bar${over ? ' over' : ''}"><i style="width:${pct}%;background:${color}"></i>${hasMin ? `<s class="min-mark" style="left:${(min / goal) * 100}%" title="最低ライン"></s>` : ''}</div>
+      ${note}
     </div>`;
   };
 
@@ -283,8 +293,8 @@ function viewToday() {
       <span class="muted small">${remain >= 0 ? `あと ${fmt(remain)} kcal` : `${fmt(-remain)} kcal オーバー`}</span></div>
     ${bar('カロリー', t.kcal, goalK, 'var(--kcal)', 'kcal')}
     ${bar('タンパク質 P', t.p, g.p, 'var(--p)', 'g')}
-    ${bar('脂質 F', t.f, g.f, 'var(--f)', 'g')}
-    ${bar('炭水化物 C', t.c, g.c, 'var(--c)', 'g')}
+    ${bar('脂質 F', t.f, g.f, 'var(--f)', 'g', g.fMin)}
+    ${bar('炭水化物 C', t.c, g.c, 'var(--c)', 'g', g.cMin)}
     <div class="btn-row" style="margin-top:12px">
       <button class="btn primary" data-act="goto" data-tab="meals">＋ 食事を記録</button>
     </div>
@@ -768,6 +778,9 @@ function viewData() {
       <label class="field">P タンパク質 g<input id="g_p" inputmode="numeric" value="${g.p}"></label>
       <label class="field">F 脂質 g<input id="g_f" inputmode="numeric" value="${g.f}"></label>
       <label class="field">C 炭水化物 g<input id="g_c" inputmode="numeric" value="${g.c}"></label>
+      <label class="field">F 最低ライン g<input id="g_fMin" inputmode="numeric" value="${g.fMin ?? ''}"></label>
+      <label class="field">C 最低ライン g<input id="g_cMin" inputmode="numeric" value="${g.cMin ?? ''}"></label>
+      <p class="muted small" style="grid-column:1/-1;margin:0">最低ライン＝減量中でもこれ以上はとりたい量。脂質は体重×0.6g（ホルモン維持）、炭水化物は筋トレの質を保つ目安。空欄で非表示。</p>
       <label class="field">目標体重 kg（任意）<input id="g_weight" inputmode="decimal" value="${g.weight ?? ''}"></label>
       <label class="field" style="grid-column:1/-1">運動の消費カロリーを目標に加える<select id="g_exAdd">${[[0, '加えない'], [0.5, '半分を加える（おすすめ）'], [1, '全部加える']].map(([v, l]) => `<option value="${v}" ${(g.exerciseAdd ?? 0.5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
@@ -1082,6 +1095,7 @@ view.addEventListener('click', e => {
     case 'goals-save': {
       state.goals = {
         kcal: num($('#g_kcal').value), p: num($('#g_p').value), f: num($('#g_f').value), c: num($('#g_c').value),
+        fMin: numOrNull($('#g_fMin').value), cMin: numOrNull($('#g_cMin').value),
         bodyFat: numOrNull($('#g_bodyFat').value), weight: numOrNull($('#g_weight').value),
         exerciseAdd: Number($('#g_exAdd').value),
       };

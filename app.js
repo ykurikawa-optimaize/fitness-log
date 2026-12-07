@@ -1271,6 +1271,13 @@ window.addEventListener('hashchange', importFromHash);
 // ---------- Service Worker（オフライン対応） ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW登録失敗', err));
+  // 新しい版が有効になったら1回だけ自動で再読み込み（開き直さなくても最新版になる）
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true; location.reload();
+  });
 }
 
 render();

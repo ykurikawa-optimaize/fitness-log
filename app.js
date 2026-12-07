@@ -1258,7 +1258,9 @@ async function pasteImport() {
 }
 async function copyForClaude() {
   const days = {};
-  for (let i = 0; i < 7; i++) { const k = addDays(ui.date, -i); if (state.days[k]) days[k] = state.days[k]; }
+  // 今日までの7日分（別の日を開いていれば、その日までの7日分も含める）
+  for (const end of new Set([todayStr(), ui.date]))
+    for (let i = 0; i < 7; i++) { const k = addDays(end, -i); if (state.days[k]) days[k] = state.days[k]; }
   if (!Object.keys(days).length) { toast('この1週間の記録がありません'); return; }
   const code = CODE_PREFIX + toB64Url(JSON.stringify({ app: 'fitlog', partial: true, goals: state.goals, days }));
   try {

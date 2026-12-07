@@ -904,6 +904,8 @@ function mergeFrom(obj) {
   let added = 0;
   for (const [date, src] of Object.entries(obj.days || {})) {
     const d = day(date, true);
+    // replaceMeals: この日の食事を丸ごと入れ替える（idが違う古い行も消して訂正するため）
+    if (src.replaceMeals && Array.isArray(src.meals)) d.meals = [];
     // 同じidの記録はファイルの内容で上書き（訂正版を読み込めるように）
     for (const m of src.meals || []) {
       const i = m.id ? d.meals.findIndex(x => x.id === m.id) : -1;
@@ -1213,6 +1215,7 @@ function describeImport(obj) {
   return Object.keys(obj.days).sort().map(k => {
     const d = obj.days[k], dt = parseYmd(k), parts = [];
     if (d.meals && d.meals.length) parts.push(`食事${d.meals.length}件（${fmt(d.meals.reduce((a, m) => a + num(m.kcal), 0))}kcal）`);
+    if (d.replaceMeals) parts.push('<span style="color:#d9534f">※この日の食事は今の記録を消してこの内容に入れ替え</span>');
     if (d.workouts && d.workouts.length) parts.push(`運動${d.workouts.length}件`);
     if (d.body) parts.push('体重');
     if (d.note) parts.push('メモ');

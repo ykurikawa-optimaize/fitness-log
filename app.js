@@ -293,7 +293,7 @@ function viewToday() {
 
   return `
   <section class="card">
-    <h2>摂取カロリー <span class="sub">目標 ${addK ? `${fmt(g.kcal)} + 運動 ${fmt(addK)} = ${fmt(goalK)}` : fmt(goalK)} kcal</span></h2>
+    <h2>摂取カロリー <span class="sub">目標 ${addK ? `${fmt(g.kcal)} ＋ 運動した分 ${fmt(addK)} = ${fmt(goalK)}` : fmt(goalK)} kcal</span></h2>
     <div class="hero"><span class="big">${fmt(t.kcal)}</span><span class="unit">kcal</span>
       <span class="muted small">${remain >= 0 ? `あと ${fmt(remain)} kcal` : `${fmt(-remain)} kcal オーバー`}</span></div>
     ${bar('カロリー', t.kcal, goalK, 'var(--kcal)', 'kcal', g.kcalMin, g.kcalWeek)}
@@ -384,7 +384,7 @@ function estimateBurn(w, date) {
   const sets = (w.sets || []).filter(s => s.done).length;
   return Math.round((STRENGTH_METS - 1) * kg * sets * MIN_PER_SET / 60);
 }
-function burnOf(w, date = ui.date) { return w.kcal != null && w.kcal !== '' ? num(w.kcal) : estimateBurn(w, date); }
+function burnOf(w, date = ui.date) { return w.kcal != null && w.kcal !== '' ? Math.abs(num(w.kcal)) : estimateBurn(w, date); }
 function dayBurn(date = ui.date) { return day(date).workouts.reduce((a, w) => a + burnOf(w, date), 0); }
 function kcalGoal(date = ui.date) { return state.goals.kcal + Math.round(dayBurn(date) * (state.goals.exerciseAdd ?? 0.5)); }
 

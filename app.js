@@ -373,9 +373,10 @@ const MET_TABLE = [
 const STRENGTH_METS = 5;          // 筋トレ（中強度）
 const MIN_PER_SET = 3;            // 1セット＝休憩込み約3分
 function metsFor(name) { for (const [re, m] of MET_TABLE) if (re.test(name)) return m; return 4; }
+const okWeight = w => typeof w === 'number' && w >= 20 && w <= 300;
 function bodyWeightAt(date) {
-  for (let i = 0; i < 120; i++) { const b = state.days[addDays(date, -i)]?.body; if (b && b.weight) return b.weight; }
-  const any = Object.keys(state.days).sort().reverse().map(k => state.days[k].body).find(b => b && b.weight);
+  for (let i = 0; i < 120; i++) { const b = state.days[addDays(date, -i)]?.body; if (b && okWeight(b.weight)) return b.weight; }
+  const any = Object.keys(state.days).sort().reverse().map(k => state.days[k].body).find(b => b && okWeight(b.weight));
   return any ? any.weight : (state.goals.weight || 65);
 }
 function estimateBurn(w, date) {
@@ -718,7 +719,7 @@ function bodyModal() {
       <label class="field">体重 kg<input name="weight" inputmode="decimal" value="${b.weight ?? ''}" placeholder="${prevW?.weight ?? '65.5'}" autofocus></label>
       <label class="field">体脂肪率 %<input name="bodyFat" inputmode="decimal" value="${b.bodyFat ?? ''}" placeholder="${prevW?.bodyFat ?? '15.8'}"></label>
     </div>
-    <label class="field">服装補正 kg（パジャマ等を引く）<input name="clothes" inputmode="decimal" value="0" placeholder="例 0.5"></label>
+    <label class="field">服装補正 kg（パジャマ等を引く・例 0.5）<input name="clothes" inputmode="decimal" value="0" placeholder="例 0.5"></label>
     <div class="grid2">
       <label class="field">時刻<input name="time" type="time" value="${esc(b.time || nowTime())}"></label>
       <label class="field">タイミング<select name="timing">${['起床後・朝食前', '朝食後', '夜', 'その他'].map(o => `<option ${o === (b.timing || '起床後・朝食前') ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
@@ -732,7 +733,10 @@ function bodyModal() {
     let w = numOrNull(fd.get('weight'));
     const bf = numOrNull(fd.get('bodyFat'));
     if (w == null && bf == null) { toast('体重か体脂肪率を入力してください'); return false; }
-    if (w != null) w = r1(w - num(fd.get('clothes')));
+    let cl = Math.abs(num(fd.get('clothes')));
+    if (cl >= 10) cl = cl / 1000;               // 500 のように g で入れた場合
+    if (w != null) w = r1(w - cl);
+    if (w != null && !okWeight(w)) { toast('体重がおかしな値です。服装補正は kg（例 0.5）で入れてください'); return false; }
     d.body = { weight: w, bodyFat: bf, time: fd.get('time'), timing: fd.get('timing') };
     save(); render(); toast('保存しました');
   });

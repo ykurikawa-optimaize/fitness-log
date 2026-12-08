@@ -1208,6 +1208,7 @@ function parseImport(text) {
   const i = t.indexOf(CODE_PREFIX);
   if (i >= 0) t = fromB64Url(t.slice(i + CODE_PREFIX.length).replace(/\s+/g, ''));
   const obj = JSON.parse(t);
+  if (obj && typeof obj === 'object' && !obj.days && Array.isArray(obj.presets)) obj.days = {};
   if (!obj || typeof obj !== 'object' || !obj.days) throw new Error('記録データではありません');
   return obj;
 }

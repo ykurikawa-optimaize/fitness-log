@@ -26,9 +26,9 @@ const DEFAULT_PRESETS = [
 ];
 
 const DEFAULT_TEMPLATES = [
-  { name: '押す日', kind: 'strength', exercises: ['ベンチプレス', 'インクラインダンベルプレス', 'ショルダープレス', 'サイドレイズ', 'トライセプスプッシュダウン'] },
-  { name: '引く日', kind: 'strength', exercises: ['ラットプルダウン', 'シーテッドロー', 'ダンベルロー', 'フェイスプル', 'アームカール'] },
-  { name: '下半身の日', kind: 'strength', exercises: ['スクワット', 'ルーマニアンデッドリフト', 'レッグプレス', 'ランジ', 'カーフレイズ'] },
+  { name: '押す日', kind: 'strength', exercises: ['ベンチプレス', 'インクラインダンベルプレス', 'ショルダープレス', 'サイドレイズ', 'トライセプスプッシュダウン', 'ケーブルオーバーエクステンション'] },
+  { name: '引く日', kind: 'strength', exercises: ['ラットプルダウン', 'シーテッドロー', 'ダンベルロー', 'フェイスプル', 'アームカール', 'ケーブルチョッパー'] },
+  { name: '下半身の日', kind: 'strength', exercises: ['スクワット', 'ルーマニアンデッドリフト', 'レッグプレス', 'ランジ', 'カーフレイズ', 'ブルガリアンスクワット'] },
   { name: '有酸素・スポーツ', kind: 'cardio', exercises: ['テニス', 'ランニング', 'ウォーキング'] },
 ];
 
@@ -933,6 +933,13 @@ function mergeFrom(obj) {
     if (ex) Object.assign(ex, vals); else state.presets.push({ id: uid(), ...vals });
     added++;
   }
+  // 筋トレのメニュー（テンプレート）：同じ名前なら足りない種目を追加、なければ新規
+  for (const t of obj.templates || []) {
+    if (!t || !t.name || !Array.isArray(t.exercises)) continue;
+    const ex = state.templates.find(x => x.name === t.name);
+    if (ex) { for (const n of t.exercises) if (!ex.exercises.includes(n)) { ex.exercises.push(n); added++; } }
+    else { state.templates.push({ id: uid(), name: t.name, kind: t.kind || 'strength', exercises: [...t.exercises] }); added++; }
+  }
   save();
   render();
   toast(`${added}件の記録を反映しました`, () => { state = normalize(JSON.parse(prev)); save(); render(); });
@@ -1225,7 +1232,8 @@ function describeImport(obj) {
     if (d.body) parts.push('体重');
     if (d.note) parts.push('メモ');
     return `<li><b>${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）</b> ${parts.join('・') || '—'}</li>`;
-  }).join('') + ((obj.presets || []).length ? `<li><b>よく食べるメニュー ${obj.presets.length}件</b>：${obj.presets.map(p => esc(p.name)).join('、')}</li>` : '');
+  }).join('') + ((obj.presets || []).length ? `<li><b>よく食べるメニュー ${obj.presets.length}件</b>：${obj.presets.map(p => esc(p.name)).join('、')}</li>` : '')
+    + (obj.templates || []).map(t => `<li><b>筋トレメニュー「${esc(t.name)}」</b>に種目：${t.exercises.map(esc).join('、')}</li>`).join('');
 }
 function showImportModal(obj, label) {
   openModal(`<h3>${esc(label)}を読み込む</h3>
@@ -1241,6 +1249,7 @@ function showImportModal(obj, label) {
     const first = Object.keys(obj.days).sort().pop();
     if (first) { ui.date = first; ui.tab = 'today'; render(); }
     else if ((obj.presets || []).length) { ui.tab = 'meals'; render(); }
+    else if ((obj.templates || []).length) { ui.tab = 'workout'; render(); }
   });
 }
 function manualPasteModal() {
